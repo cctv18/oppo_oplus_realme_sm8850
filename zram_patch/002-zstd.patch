@@ -4393,7 +4393,6 @@ index c22a2e69bf46..2e91e7780c1f 100644
  
  /*-**************************************************************
 diff --git a/lib/zstd/common/portability_macros.h b/lib/zstd/common/portability_macros.h
-index 0e3b2c0a527d..4dc63fbe5797 100644
 --- a/lib/zstd/common/portability_macros.h
 +++ b/lib/zstd/common/portability_macros.h
 @@ -1,5 +1,6 @@
@@ -4413,15 +4412,6 @@ index 0e3b2c0a527d..4dc63fbe5797 100644
   * This header is shared between C and ASM code, so it MUST only
   * contain macro definitions. It MUST not contain any C code.
   *
-@@ -55,7 +56,7 @@
- #ifndef DYNAMIC_BMI2
-   #if ((defined(__clang__) && __has_attribute(__target__)) \
-       || (defined(__GNUC__) \
--          && (__GNUC__ >= 5 || (__GNUC__ == 4 && __GNUC_MINOR__ >= 8)))) \
-+          && (__GNUC__ >= 11))) \
-       && (defined(__x86_64__) || defined(_M_X64)) \
-       && !defined(__BMI2__)
-   #  define DYNAMIC_BMI2 1
 @@ -90,4 +91,23 @@
   */
  #define ZSTD_ENABLE_ASM_X86_64_BMI2 0
