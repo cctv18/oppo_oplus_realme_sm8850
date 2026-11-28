@@ -473,9 +473,12 @@ jobs:
             # 应用 Droidspaces 容器必须补丁
             wget https://github.com/$GITHUB_REPOSITORY/raw/refs/heads/$GITHUB_REF_NAME/droidspaces_patch/fix_sysvipc_kabi_a16-6.12.patch
             patch -p1 -F 3 < fix_sysvipc_kabi_a16-6.12.patch || true
-            # 修补 oplus_bsp_midas 行为，避免开机崩溃
-            wget https://github.com/$GITHUB_REPOSITORY/raw/refs/heads/$GITHUB_REF_NAME/droidspaces_patch/fix_oplus_bsp_midas.patch
-            patch -p1 -F 3 < fix_oplus_bsp_midas.patch || true
+            # 修补 oplus_bsp_midas 行为（Android 16 6.12.58 精确上下文），避免开机崩溃
+            wget https://github.com/$GITHUB_REPOSITORY/raw/refs/heads/$GITHUB_REF_NAME/droidspaces_patch/fix_oplus_bsp_midas_android16-6.12.58.patch
+            patch -p1 < fix_oplus_bsp_midas_android16-6.12.58.patch
+            # 导出 IPC_NS 符号，修复 CONFIG_IPC_NS=y + CONFIG_ANDROID_BINDER_IPC_RUST=m 模块链接失败
+            wget https://github.com/$GITHUB_REPOSITORY/raw/refs/heads/$GITHUB_REF_NAME/droidspaces_patch/fix_rust_binder_ipc_exports_android16-6.12.58.patch
+            patch -p1 < fix_rust_binder_ipc_exports_android16-6.12.58.patch
             # 修补 oplus_bsp_sched_assist 数组越界访问导致的运行随机崩溃
             wget https://github.com/$GITHUB_REPOSITORY/raw/refs/heads/$GITHUB_REF_NAME/droidspaces_patch/ddl_hit_hook.patch
             patch -p1 -F 3 < ddl_hit_hook.patch || true

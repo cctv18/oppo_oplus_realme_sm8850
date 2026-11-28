@@ -1,0 +1,92 @@
+From 0a6268bd4ab1e36b117af859532482c06fd80827 Mon Sep 17 00:00:00 2001
+From: fatalcoder524 <11532648+fatalcoder524@users.noreply.github.com>
+Date: Fri, 24 Apr 2026 19:07:41 +0530
+Subject: [PATCH] Return ghost task if task is null and is requested by
+ oplus_bsp_midas
+
+Rebased-context: Android 16 / 6.12.58, source 3edd99dd2b1294f5e597c29e7fc08ba5711e4d41
+The pidfs.h context is present in this tree. Runtime behavior is unchanged.
+
+Signed-off-by: fatalcoder524 <11532648+fatalcoder524@users.noreply.github.com>
+---
+ pid.c | 47 ++++++++++++++++++++++++++++++++++++++++++++++-
+ 1 file changed, 46 insertions(+), 1 deletion(-)
+
+diff --git a/kernel/pid.c b/kernel/pid.c
+--- a/kernel/pid.c
++++ b/kernel/pid.c
+@@ -45,6 +45,9 @@
+ #include <linux/pidfs.h>
+ #include <net/sock.h>
+ #include <uapi/linux/pidfd.h>
++#include <linux/version.h>
++#include <linux/refcount.h>
++#include <linux/module.h>
+ 
+ struct pid init_struct_pid = {
+ 	.count		= REFCOUNT_INIT(1),
+@@ -92,6 +95,30 @@
+ #endif
+ };
+ EXPORT_SYMBOL_GPL(init_pid_ns);
++
++static struct task_struct ghost_task;
++static bool ghost_task_ready = false;
++
++#define set_task_usage(target, value) _Generic((target), \
++	refcount_t: refcount_set, \
++	atomic_t:   atomic_set    \
++)(&(target), (value))
++
++void __init init_ghost_task(void)
++{
++	memcpy(&ghost_task, &init_task, sizeof(struct task_struct));
++	
++	strncpy(ghost_task.comm, "ghost-task-sentinel", TASK_COMM_LEN);
++	ghost_task.pid = -1;
++	ghost_task.tgid = -1;
++
++	set_task_usage(ghost_task.usage, 1000);
++#ifdef CONFIG_REFCOUNT_FULL
++	refcount_set(&ghost_task.refcount, 1000);
++#endif
++
++	ghost_task_ready = true;
++}
+ 
+ /*
+  * Note: disable interrupts while the pidmap_lock is held as an
+@@ -432,7 +459,24 @@
+ 
+ struct task_struct *find_task_by_vpid(pid_t vnr)
+ {
+-	return find_task_by_pid_ns(vnr, task_active_pid_ns(current));
++	struct task_struct *task;
++	struct module *mod;
++	unsigned long caller_ip = _RET_IP_;
++
++	task = find_task_by_pid_ns(vnr, task_active_pid_ns(current));
++
++	if (unlikely(!task)) {
++		preempt_disable();
++		mod = __module_address(caller_ip);
++		
++		if (mod && strcmp(mod->name, "oplus_bsp_midas") == 0) {
++			preempt_enable();
++			return ghost_task_ready ? &ghost_task : &init_task;
++		}
++		preempt_enable();
++	}
++
++	return task;
+ }
+ EXPORT_SYMBOL_GPL(find_task_by_vpid);
+ 
+@@ -666,6 +710,7 @@
+ 
+ void __init pid_idr_init(void)
+ {
++	init_ghost_task();
+ 	/* Verify no one has done anything silly: */
+ 	BUILD_BUG_ON(PID_MAX_LIMIT >= PIDNS_ADDING);
+ 
