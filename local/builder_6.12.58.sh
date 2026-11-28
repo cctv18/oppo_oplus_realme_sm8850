@@ -338,9 +338,12 @@ if [[ "$APPLY_DROIDSPACES" == [sSeE] ]]; then
   # 应用 Droidspaces 容器必须补丁
   wget https://github.com/cctv18/oppo_oplus_realme_sm8850/raw/refs/heads/main/droidspaces_patch/fix_sysvipc_kabi_a16-6.12.patch
   patch -p1 -F 3 < fix_sysvipc_kabi_a16-6.12.patch || true
-  # 修补 oplus_bsp_midas 行为，避免开机崩溃
-  wget https://github.com/cctv18/oppo_oplus_realme_sm8850/raw/refs/heads/main/droidspaces_patch/fix_oplus_bsp_midas.patch
-  patch -p1 -F 3 < fix_oplus_bsp_midas.patch || true
+  # 修补 oplus_bsp_midas 行为（Android 16 6.12.58 精确上下文），避免开机崩溃
+  wget https://github.com/cctv18/oppo_oplus_realme_sm8850/raw/refs/heads/main/droidspaces_patch/fix_oplus_bsp_midas_android16-6.12.58.patch
+  patch -p1 < fix_oplus_bsp_midas_android16-6.12.58.patch
+  # 导出 IPC_NS 符号，修复 CONFIG_IPC_NS=y + CONFIG_ANDROID_BINDER_IPC_RUST=m 模块链接失败
+  wget https://github.com/cctv18/oppo_oplus_realme_sm8850/raw/refs/heads/main/droidspaces_patch/fix_rust_binder_ipc_exports_android16-6.12.58.patch
+  patch -p1 < fix_rust_binder_ipc_exports_android16-6.12.58.patch
   # 应用 NTSync 补丁
   wget https://github.com/cctv18/oppo_oplus_realme_sm8850/raw/refs/heads/main/droidspaces_patch/ntsync_compat_android16-6.12.patch
   patch -p1 -F 3 < ntsync_compat_android16-6.12.patch || true

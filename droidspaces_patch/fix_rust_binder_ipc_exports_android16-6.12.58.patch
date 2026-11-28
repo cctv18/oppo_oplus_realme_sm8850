@@ -1,0 +1,49 @@
+Subject: [PATCH] ipc: export namespace references required by Rust Binder
+
+Target: 6.12.58 source 3edd99dd2b1294f5e597c29e7fc08ba5711e4d41.
+Enabling IPC_NS makes rust_binderfs.o use the initial IPC namespace and
+the namespace release function. Rust Binder is already configured as a
+GPL module in this tree, but neither symbol is exported. Export only
+those two existing definitions without changing namespace semantics.
+
+Related upstream proposal: https://lore.kernel.org/all/20260205-binder-tristate-v1-4-dfc947c35d35@google.com/
+GPL-export precedent: https://sources.debian.org/src/linux/7.0.13-1/debian/patches/debian/export-symbols-needed-by-binder.patch/
+
+diff --git a/ipc/msgutil.c b/ipc/msgutil.c
+--- a/ipc/msgutil.c
++++ b/ipc/msgutil.c
+@@ -4,6 +4,7 @@
+  * Copyright (C) 1999, 2004 Manfred Spraul
+  */
+ 
++#include <linux/export.h>
+ #include <linux/spinlock.h>
+ #include <linux/init.h>
+ #include <linux/security.h>
+@@ -33,6 +34,7 @@
+ 	.ns.ops = &ipcns_operations,
+ #endif
+ };
++EXPORT_SYMBOL_GPL(init_ipc_ns);
+ 
+ struct msg_msgseg {
+ 	struct msg_msgseg *next;
+diff --git a/ipc/namespace.c b/ipc/namespace.c
+--- a/ipc/namespace.c
++++ b/ipc/namespace.c
+@@ -4,6 +4,7 @@
+  * Copyright (C) 2006 Pavel Emelyanov <xemul@openvz.org> OpenVZ, SWsoft Inc.
+  */
+ 
++#include <linux/export.h>
+ #include <linux/ipc.h>
+ #include <linux/msg.h>
+ #include <linux/ipc_namespace.h>
+@@ -207,6 +208,7 @@
+ 			schedule_work(&free_ipc_work);
+ 	}
+ }
++EXPORT_SYMBOL_GPL(put_ipc_ns);
+ 
+ static inline struct ipc_namespace *to_ipc_ns(struct ns_common *ns)
+ {
