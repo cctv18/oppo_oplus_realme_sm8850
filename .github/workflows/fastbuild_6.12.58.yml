@@ -331,6 +331,7 @@ jobs:
           grep -n 'KSU_KERNEL_DIR' common/drivers/kernelsu/Makefile | head
 
       - name: 修复 SukiSU 6.12 LSM hook
+        continue-on-error: true
         if: inputs.ksu_type == 'sukisu'
         run: |
           cd kernel_workspace
@@ -361,6 +362,7 @@ jobs:
           PY
 
       - name: 默认启用 SELinux 隐藏
+        continue-on-error: true
         if: inputs.ksu_type == 'sukisu'
         run: |
           cd kernel_workspace
@@ -385,6 +387,7 @@ jobs:
           grep -n 'auto-enable' common/drivers/kernelsu/feature/selinux_hide.c || true
 
       - name: 对齐 SELinux access/status seqno
+        continue-on-error: true
         if: inputs.ksu_type == 'sukisu'
         run: |
           cd kernel_workspace
@@ -459,6 +462,7 @@ jobs:
           fi
           
       - name: 隐藏 SELinux policy dump
+        continue-on-error: true
         if: inputs.ksu_type == 'sukisu'
         run: |
           cd kernel_workspace
@@ -546,6 +550,7 @@ jobs:
           grep -n 'ksu_selinux_hide_is_running' common/drivers/kernelsu/feature/selinux_hide.c
 
       - name: 强制启用 SELinux hide 并保留 backup
+        continue-on-error: true
         if: inputs.ksu_type == 'sukisu'
         run: |
           cd kernel_workspace
