@@ -1027,6 +1027,14 @@ jobs:
             fi
           done
 
+      - name: 修复 6.12 KSU 调试信息
+        if: inputs.ksu_type == 'sukisu'
+        run: |
+          cd kernel_workspace
+          f=common/drivers/kernelsu/Makefile
+          sed -i 's/CFLAGS_ksu.o += -g0/CFLAGS_ksu.o += -g/' "$f"
+          grep -n 'CFLAGS_ksu.o' "$f" | head
+
       - name: 构建内核
         run: |
           WORKDIR="$(pwd)"
