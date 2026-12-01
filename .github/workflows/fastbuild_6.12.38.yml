@@ -1193,8 +1193,8 @@ jobs:
         run: |
           echo "正在应用KP-N并修补内核..."
           cd kernel_workspace/common/out/arch/arm64/boot
-          wget https://github.com/KernelSU-Next/KPatch-Next/releases/download/0.13.5-2/kptools-linux
-          wget https://github.com/KernelSU-Next/KPatch-Next/releases/download/0.13.5-2/kpimg-linux
+          wget -q --tries=3 "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_REF_NAME/other_patch/kptools-linux" -O kptools-linux
+          wget -q --tries=3 "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_REF_NAME/other_patch/kpimg-linux" -O kpimg-linux
           chmod +x ./kptools-linux
           ./kptools-linux -p -i ./Image -k ./kpimg-linux -o ./oImage
           rm -f Image
