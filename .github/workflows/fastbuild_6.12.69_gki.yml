@@ -1,4 +1,4 @@
-name: (新版米/通用GKI) 6.12.69 GKI内核快速构建
+name: (新版米/通用GKI) 6.12.69 GKI内核构建 [含安全补丁]
 
 env:
   TZ: Asia/Shanghai
@@ -11,6 +11,11 @@ env:
 on:
   workflow_dispatch:
     inputs:
+      security_patches:
+        description: '应用内核安全补丁(6个:CVE-2026-80521/98260/99414/53365/F2FS sbi UAF/nftables UAF)'
+        required: true
+        type: boolean
+        default: 'true'
       ksu_type:
         description: 'KernelSU分支(BakaSU/SukiSU Ultra/KernelSU Next/KSU(原版)/无内置KSU,默认BakaSU)'
         required: true
@@ -391,6 +396,38 @@ jobs:
           # wget https://github.com/$GITHUB_REPOSITORY/raw/refs/heads/$GITHUB_REF_NAME/other_patch/cve-2026-43499-rtmutex-6.12.patch
           # patch -p1 -F 3 < cve-2026-43499-rtmutex-6.12.patch
           
+      - name: 应用内核安全补丁(CVE)
+        if: inputs.security_patches
+        run: |
+          cd kernel_workspace/common
+          echo "===== 应用内核安全补丁 (基于 6.12.69 GKI 源码) ====="
+          BASE="https://github.com/$GITHUB_REPOSITORY/raw/refs/heads/$GITHUB_REF_NAME/other_patch"
+          # 补丁清单: 编号-文件名 (均已实测可在 6.12.69 源码 git apply 通过)
+          PATCHES=(
+            "01-cve-2026-80521-afunix-scc.patch"
+            "02-cve-23234b-f2fs-sbi.patch"
+            "03-cve-2026-98260-exec-posixtimer-GKI.patch"
+            "04-cve-2026-99414-overlayfs-cap-GKI.patch"
+            "05-cve-2026-53365-vsock-zcopy-GKI.patch"
+            "06-nftables-addchain-uaf.patch"
+          )
+          FAILED=""
+          for pf in "${PATCHES[@]}"; do
+            echo "--- 应用 $pf ---"
+            wget -q "$BASE/$pf" -O "$pf" || { echo "下载失败: $pf"; FAILED="$FAILED $pf"; continue; }
+            # 关键: 不使用 || true, 确保失败能被发现
+            if patch -p1 --forward --no-backup-if-mismatch < "$pf"; then
+              echo "  成功: $pf"
+            else
+              echo "  !! 失败: $pf (可能源码已修复或上下文变化)"
+              FAILED="$FAILED $pf"
+            fi
+          done
+          if [ -n "$FAILED" ]; then
+            echo "::warning::以下安全补丁未应用成功:$FAILED —— 请检查源码是否已含修复或需要重新适配"
+          fi
+          echo "===== 安全补丁应用结束 ====="
+
       - name: 启用网络功能增强优化配置
         if: inputs.better_net
         run: |
