@@ -696,12 +696,20 @@ jobs:
           sudo rm -rf /opt/ghc &
           sudo rm -rf /opt/hostedtoolcache/CodeQL &
           make -j$(nproc --all) LLVM=1 ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- CC="clang" LD="ld.lld" OBJCOPY="llvm-objcopy" O=out gki_defconfig
-          if [[ "${{ inputs.ksu_type }}" == "sukisu-nova" ]] && ! grep -qx 'CONFIG_KSU=y' out/.config; then
-            echo "::error::SukiSU-Nova 未编入内核，请检查 Kconfig 依赖"
-            exit 1
+          nova_args=()
+          if [[ "${{ inputs.ksu_type }}" == "sukisu-nova" ]]; then
+            if ! grep -qx 'CONFIG_KSU=y' out/.config; then
+              echo "::error::SukiSU-Nova 未编入内核，请检查 Kconfig 依赖"
+              exit 1
+            fi
+            # O=out 时将 Nova 的私有头文件定位到源码树，而不是输出目录。
+            nova_dir=$(realpath drivers/kernelsu)
+            test -f "$nova_dir/include/klog.h"
+            test -f "$nova_dir/include/uapi/app_profile.h"
+            nova_args=("KSU_KERNEL_DIR=$nova_dir" "VERSION_TAG=3.0.0")
           fi
           export CC="$(pwd)/cc-wrapper" && export LD="$(pwd)/ld-wrapper" &&
-          make -j$(nproc --all) LLVM=1 ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- CC="$(pwd)/cc-wrapper" LD="$(pwd)/ld-wrapper" OBJCOPY="llvm-objcopy" O=out Image
+          make -j$(nproc --all) LLVM=1 ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- CC="$(pwd)/cc-wrapper" LD="$(pwd)/ld-wrapper" OBJCOPY="llvm-objcopy" O=out "${nova_args[@]}" Image
           
           # 编译后时间劫持二次校验
           echo "--- 编译后环境时间: $(LD_PRELOAD=$PRELOAD_LIBS date) ---"
