@@ -274,7 +274,14 @@ jobs:
             echo "ksuver=$KSU_VERSION" >> "$GITHUB_OUTPUT"
           elif [[ "$KSU_TYPE" == "sukisu" || "$KSU_TYPE" == "bakasu" ]]; then
             echo "正在配置 BakaSU（兼容旧输入 sukisu）..."
-            curl -LSs "https://raw.githubusercontent.com/Baka-SU/BakaSU/refs/heads/main/kernel/setup.sh" | bash -s main
+            # 下载失败时不能将 XML 错误页当作 shell 脚本执行。
+            setup_url="https://raw.githubusercontent.com/Baka-SU/BakaSU/4ccbfff022d30158990098e915066f10dc273534/kernel/setup.sh"
+            curl -fsSL --retry 3 --retry-all-errors "$setup_url" -o baka-setup.sh
+            if [[ "$(git hash-object --no-filters baka-setup.sh)" != "e0512e8e6933780abc6e4585e761939171ab1b2d" ]]; then
+              echo "::error::BakaSU 安装脚本校验失败"
+              exit 1
+            fi
+            bash baka-setup.sh main
             echo 'CONFIG_KSU_FULL_NAME_FORMAT="%TAG_NAME%-%COMMIT_SHA%@cctv18"' >> ./common/arch/arm64/configs/gki_defconfig
             cd ./KernelSU
             # 生成自定义版本号（基于提交计数）, 失败时使用 114514
