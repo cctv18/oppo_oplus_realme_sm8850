@@ -12,21 +12,22 @@ on:
   workflow_dispatch:
     inputs:
       ksu_type:
-        description: 'KernelSU分支(BakaSU/SukiSU Ultra/KernelSU Next/KSU(原版)/无内置KSU,默认BakaSU)'
+        description: '内置 KSU：sukisu-nova = SukiSU-Nova；sukisu 为 bakasu 的旧别名；none = 无内置'
         required: true
         type: choice
         default: 'bakasu'
         options:
           - 'bakasu'
           - 'sukisu'
+          - 'sukisu-nova'
           - 'ksunext'
           - 'ksu'
           - 'none'
       susfs_enable:
-        description: '是否开启susfs(用于增强隐藏环境挂载功能; 可能轻微增加耗电，上游更新导致不稳定时或不需要可关闭)'
+        description: '尝试应用 SUSFS（Nova / none 不启用；补丁不匹配时跳过并警告）'
         required: true
         type: boolean
-        default: 'true'
+        default: false
       kpm_enable:
         description: '是否开启kpm(使用KpatchNext独立实现kpm(支持任意KSU/面具环境); 不需要可保持默认关闭)'
         required: true
@@ -101,6 +102,7 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       ksuver: ${{ steps.ksu_version.outputs.ksuver }}
+      susfs: ${{ steps.susfs.outputs.applied || 'false' }}
       ak3name: ${{ steps.create_zip.outputs.ak3name }}
     permissions:
       actions: write
@@ -252,12 +254,34 @@ jobs:
 
       - name: 添加KernelSU
         id: ksu_version
+        env:
+          KSU_TYPE: ${{ inputs.ksu_type }}
+          NOVA_REV: c60f21b9e00e35e898f8d21e0612465b76b9beec  # v3.0.0
         run: |
           # 进入内核工作目录
           cd kernel_workspace
-          if [[ ${{ github.event.inputs.ksu_type }} == "sukisu" || ${{ github.event.inputs.ksu_type }} == "bakasu" ]]; then
-            echo "正在配置BakaSU（由于SukiSU长期未维护无法正常编译，且BakaSU兼容sukisu管理器，故SukiSU源码仓库已重定向为bakasu）..."
-            curl -LSs "https://raw.githubusercontent.com/Baka-SU/BakaSU/refs/heads/main/kernel/setup.sh" | bash -s main
+          if [[ "$KSU_TYPE" == "sukisu-nova" ]]; then
+            curl -fsSL --retry 3 "https://raw.githubusercontent.com/SukiSU-Nova/SukiSU-Nova/$NOVA_REV/kernel/setup.sh" -o nova-setup.sh
+            sh nova-setup.sh "$NOVA_REV"
+            # 上游脚本检出失败时可能退回默认分支，打包前必须核对版本与驱动路径。
+            if [[ "$(git -C KernelSU rev-parse HEAD)" != "$NOVA_REV" ||
+                  ! common/drivers/kernelsu -ef KernelSU/kernel ]]; then
+              echo "::error::SukiSU-Nova 版本或驱动链接校验失败"
+              exit 1
+            fi
+            KSU_VERSION=$(git -C KernelSU describe --tags --exact-match --match 'v3.0.0' HEAD)
+            echo "KSUVER=$KSU_VERSION" >> "$GITHUB_ENV"
+            echo "ksuver=$KSU_VERSION" >> "$GITHUB_OUTPUT"
+          elif [[ "$KSU_TYPE" == "sukisu" || "$KSU_TYPE" == "bakasu" ]]; then
+            echo "正在配置 BakaSU（兼容旧输入 sukisu）..."
+            # 下载失败时不能将 XML 错误页当作 shell 脚本执行。
+            setup_url="https://raw.githubusercontent.com/Baka-SU/BakaSU/4ccbfff022d30158990098e915066f10dc273534/kernel/setup.sh"
+            curl -fsSL --retry 3 --retry-all-errors "$setup_url" -o baka-setup.sh
+            if [[ "$(git hash-object --no-filters baka-setup.sh)" != "e0512e8e6933780abc6e4585e761939171ab1b2d" ]]; then
+              echo "::error::BakaSU 安装脚本校验失败"
+              exit 1
+            fi
+            bash baka-setup.sh main
             echo 'CONFIG_KSU_FULL_NAME_FORMAT="%TAG_NAME%-%COMMIT_SHA%@cctv18"' >> ./common/arch/arm64/configs/gki_defconfig
             cd ./KernelSU
             # 生成自定义版本号（基于提交计数）, 失败时使用 114514
@@ -292,29 +316,36 @@ jobs:
             echo "已选择无内置KernelSU模式，跳过KernelSU配置..."
           fi
 
-      - name: 应用 KernelSU & SUSFS 补丁
+      - name: 检查并应用可选 SUSFS 补丁
+        id: susfs
         if: inputs.susfs_enable
+        env:
+          KSU_TYPE: ${{ inputs.ksu_type }}
         run: |
+          if [[ "$KSU_TYPE" == "sukisu-nova" || "$KSU_TYPE" == "none" ]]; then
+            echo "::warning::$KSU_TYPE 不使用外部 SUSFS 补丁，已跳过"
+            exit 0
+          fi
           cd kernel_workspace
-          if [[ ${{ github.event.inputs.ksu_type }} != "none" ]]; then
-            echo "正在添加susfs补丁..."
-            git clone --depth=1 https://github.com/cctv18/susfs4oki.git susfs4ksu -b oki-${{ env.ANDROID_VERSION }}-${{ env.KERNEL_VERSION }}
-            cp ./susfs4ksu/kernel_patches/50_add_susfs_in_gki-${{ env.ANDROID_VERSION }}-${{ env.KERNEL_VERSION }}.patch ./common/
-            cp ./susfs4ksu/kernel_patches/fs/* ./common/fs/
-            cp ./susfs4ksu/kernel_patches/include/linux/* ./common/include/linux/
-            cd ./common
-            patch -p1 -F 3 < 50_add_susfs_in_gki-${{ env.ANDROID_VERSION }}-${{ env.KERNEL_VERSION }}.patch || true
-            cd ..
-          else
-            echo "已选择无内置KernelSU模式，跳过susfs配置..."
+          git clone --depth=1 https://github.com/cctv18/susfs4oki.git susfs4ksu -b "oki-$ANDROID_VERSION-$KERNEL_VERSION"
+          patches="$PWD/susfs4ksu/kernel_patches"
+          gki="$patches/50_add_susfs_in_gki-$ANDROID_VERSION-$KERNEL_VERSION.patch"
+          ksu="$patches/KernelSU/10_enable_susfs_for_ksu.patch"
+          # 在复制文件、修改源码之前，先对全部补丁做无模糊匹配的预检。
+          opts=(-p1 --batch --forward --fuzz=0)
+          if ! patch -d common "${opts[@]}" --dry-run < "$gki" ||
+             { [[ "$KSU_TYPE" == "ksu" ]] && ! patch -d KernelSU "${opts[@]}" --dry-run < "$ksu"; }; then
+            echo "::warning::SUSFS 补丁与源码不匹配，保留原始源码，不启用 SUSFS"
+            exit 0
           fi
-          if [[ ${{ github.event.inputs.ksu_type }} == "ksu" ]]; then
-            echo "正在为原版 KernelSU (tiann/KernelSU)添加补丁..."
-            cp ./susfs4ksu/kernel_patches/KernelSU/10_enable_susfs_for_ksu.patch ./KernelSU/
-            cd ./KernelSU
-            patch -p1 -F 3 < 10_enable_susfs_for_ksu.patch || true
+          cp "$patches"/fs/* common/fs/
+          cp "$patches"/include/linux/* common/include/linux/
+          patch -d common "${opts[@]}" < "$gki"
+          if [[ "$KSU_TYPE" == "ksu" ]]; then
+            patch -d KernelSU "${opts[@]}" < "$ksu"
           fi
-          
+          echo "applied=true" >> "$GITHUB_OUTPUT"
+
       - name: 应用lz4 1.10.0 & zstd 1.5.7补丁
         if: inputs.lz4_enable
         run: |
@@ -336,7 +367,7 @@ jobs:
           patch -p1 -F 3 < lz4kd.patch || true
           
       - name: 添加SUSFS 配置项
-        if: inputs.susfs_enable
+        if: steps.susfs.outputs.applied == 'true'
         run: |
           cd kernel_workspace
           echo "CONFIG_KSU_SUSFS=y" >> ./common/arch/arm64/configs/gki_defconfig
@@ -358,9 +389,11 @@ jobs:
       - name: 添加 KSU & 其他配置项
         run: |
           cd kernel_workspace
-          echo "CONFIG_KSU=y" >> ./common/arch/arm64/configs/gki_defconfig
-          if [[ "${{ github.event.inputs.susfs_enable }}" == "false" ]]; then
-            echo "CONFIG_KSU_SUSFS=n" >> ./common/arch/arm64/configs/gki_defconfig
+          if [[ "${{ inputs.ksu_type }}" != "none" ]]; then
+            echo "CONFIG_KSU=y" >> ./common/arch/arm64/configs/gki_defconfig
+            if [[ "${{ steps.susfs.outputs.applied }}" != "true" ]]; then
+              echo "# CONFIG_KSU_SUSFS is not set" >> ./common/arch/arm64/configs/gki_defconfig
+            fi
           fi
           # 添加对 Mountify (backslashxx/mountify) 模块的支持
           echo "CONFIG_TMPFS_XATTR=y" >> ./common/arch/arm64/configs/gki_defconfig
@@ -669,9 +702,21 @@ jobs:
           sudo rm -rf /usr/local/lib/android &
           sudo rm -rf /opt/ghc &
           sudo rm -rf /opt/hostedtoolcache/CodeQL &
-          make -j$(nproc --all) LLVM=1 ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- CC="clang" LD="ld.lld" OBJCOPY="llvm-objcopy" O=out gki_defconfig &&
+          make -j$(nproc --all) LLVM=1 ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- CC="clang" LD="ld.lld" OBJCOPY="llvm-objcopy" O=out gki_defconfig
+          nova_args=()
+          if [[ "${{ inputs.ksu_type }}" == "sukisu-nova" ]]; then
+            if ! grep -qx 'CONFIG_KSU=y' out/.config; then
+              echo "::error::SukiSU-Nova 未编入内核，请检查 Kconfig 依赖"
+              exit 1
+            fi
+            # O=out 时将 Nova 的私有头文件定位到源码树，而不是输出目录。
+            nova_dir=$(realpath drivers/kernelsu)
+            test -f "$nova_dir/include/klog.h"
+            test -f "$nova_dir/include/uapi/app_profile.h"
+            nova_args=("KSU_KERNEL_DIR=$nova_dir" "VERSION_TAG=3.0.0")
+          fi
           export CC="$(pwd)/cc-wrapper" && export LD="$(pwd)/ld-wrapper" &&
-          make -j$(nproc --all) LLVM=1 ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- CC="$(pwd)/cc-wrapper" LD="$(pwd)/ld-wrapper" OBJCOPY="llvm-objcopy" O=out Image
+          make -j$(nproc --all) LLVM=1 ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- CC="$(pwd)/cc-wrapper" LD="$(pwd)/ld-wrapper" OBJCOPY="llvm-objcopy" O=out "${nova_args[@]}" Image
           
           # 编译后时间劫持二次校验
           echo "--- 编译后环境时间: $(LD_PRELOAD=$PRELOAD_LIBS date) ---"
@@ -721,9 +766,9 @@ jobs:
             echo "未找到内核镜像文件，构建可能出错"
             exit 1
           fi
-          if [[ ${{ github.event.inputs.ksu_type }} == "sukisu" ]]; then
-            KSU_TYPENAME="SukiSU"
-          elif [[ ${{ github.event.inputs.ksu_type }} == "bakasu" ]]; then
+          if [[ "${{ inputs.ksu_type }}" == "sukisu-nova" ]]; then
+            KSU_TYPENAME="SukiSU-Nova"
+          elif [[ "${{ inputs.ksu_type }}" == "bakasu" || "${{ inputs.ksu_type }}" == "sukisu" ]]; then
             KSU_TYPENAME="BakaSU"
           elif [[ ${{ github.event.inputs.ksu_type }} == "ksunext" ]]; then
             KSU_TYPENAME="KSUNext"
@@ -764,7 +809,7 @@ jobs:
           echo "Kernel Ver: $FULL_VERSION" >> ./ak3.log
           echo "KSU Branch: ${KSU_TYPENAME}" >> ./ak3.log
           echo "KSU Ver: ${KSUVER}" >> ./ak3.log
-          echo "susfs: ${{ github.event.inputs.susfs_enable }}" >> ./ak3.log
+          echo "susfs: ${{ steps.susfs.outputs.applied || 'false' }}" >> ./ak3.log
           echo "KPM: ${{ github.event.inputs.kpm_enable }}" >> ./ak3.log
           echo "LZ4: ${{ github.event.inputs.lz4_enable }}" >> ./ak3.log
           echo "LZ4KD: ${{ github.event.inputs.lz4kd_enable }}" >> ./ak3.log
@@ -791,6 +836,8 @@ jobs:
 
   release:
     needs: build
+    # 非默认分支仅生成工件，不发布正式版本。
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -824,9 +871,9 @@ jobs:
           echo "TIME_FORM=$TIME_FORM" >> $GITHUB_ENV
           TAG_HEAD="OPPO-OPlus-Realme-build"
           echo "TAG_HEAD=$TAG_HEAD" >> $GITHUB_ENV
-          if [[ ${{ github.event.inputs.ksu_type }} == "sukisu" ]]; then
-            KSU_TYPENAME="SukiSU Ultra"
-          elif [[ ${{ github.event.inputs.ksu_type }} == "bakasu" ]]; then
+          if [[ "${{ inputs.ksu_type }}" == "sukisu-nova" ]]; then
+            KSU_TYPENAME="SukiSU-Nova"
+          elif [[ "${{ inputs.ksu_type }}" == "bakasu" || "${{ inputs.ksu_type }}" == "sukisu" ]]; then
             KSU_TYPENAME="BakaSU"
           elif [[ ${{ github.event.inputs.ksu_type }} == "ksunext" ]]; then
             KSU_TYPENAME="KernelSU Next"
@@ -848,7 +895,7 @@ jobs:
           - 编译时间: ${{ env.TIME_FORM }}
           - 机型：欧加真骁龙8E Gen5通用 ${{ env.KERNEL_VERSION }}.${{ env.SUB_VERSION }} 内核（基于 AOSP 官方 android16-6.12-2026-03 源码分支）
           - KSU分支：${{ env.KSU_TYPENAME }}
-          - susfs支持：${{ github.event.inputs.susfs_enable }}
+          - susfs支持：${{ needs.build.outputs.susfs }}
           - KPM支持 ：${{ github.event.inputs.kpm_enable }}
           - LZ4支持：${{ github.event.inputs.lz4_enable }}
           - LZ4KD支持：${{ github.event.inputs.lz4kd_enable }}
@@ -858,13 +905,14 @@ jobs:
           - ADIOS IO调度器支持：${{ github.event.inputs.adios_enable }}
           - Re-Kernel支持：${{ github.event.inputs.rekernel_enable }}
           - 内核级基带保护支持：${{ github.event.inputs.baseband_guard }}
+          - SukiSU-Nova 管理器：[SukiSU-Nova](https://github.com/SukiSU-Nova/SukiSU-Nova/releases/tag/v3.0.0)
           - BakaSU管理器下载：[BakaSU_CI](https://github.com/cctv18/BakaSU_CI/releases)
           - SukiSU Ultra管理器下载：[SukiSU-Ultra](https://github.com/SukiSU-Ultra/SukiSU-Ultra/releases)
           - KernelSU Next管理器下载：[KernelSU-Next](https://github.com/KernelSU-Next/KernelSU-Next/releases)
           - KSU原版管理器下载：[KernelSU](https://github.com/tiann/KernelSU/releases)
           
           ### ⏫️ 更新内容：
-          - 更新${{ env.KSU_TYPENAME }}至最新版本（${{ needs.build.outputs.ksuver }}）
+          - ${{ env.KSU_TYPENAME }} 构建版本：${{ needs.build.outputs.ksuver }}
           - (预留)
           
           ### 📋 安装方法 | Installation Guide
